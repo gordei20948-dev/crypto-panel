@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<script>
+const panelKey = (() => {
+  // Telegram добавляет свои параметры при открытии мини-приложения.
+  const fragment = new URLSearchParams(location.hash.slice(1).replace(/#(?=tgWebApp)/g, '&'));
+  const key = fragment.get('k');
+  const url = new URL(location.href);
+  if (key || url.searchParams.has('k')) {
+    fragment.delete('k');
+    url.searchParams.delete('k');
+    url.hash = fragment.toString();
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }
+  if (!key || !/^[\w-]{43}=?$/.test(key)) return null;
+  try {
+    const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']).catch(() => null);
+  } catch { return null; }
+})();
+</script>
+<meta name="robots" content="noindex, nofollow">
+<title>Крипто-панель</title>
+<script id="telegram-sdk" async src="https://telegram.org/js/telegram-web-app.js"></script>
+<script id="chart-sdk" async src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" crossorigin="anonymous" integrity="sha512-CQBWl4fJHWbryGE+Pc7UAxWMUMNMWzWxF4SQo9CgkJIN1kx6djDQZjh3Y8SZ1d+6I+1zze6Z7kHXO7q3UyZAWw=="></script>
+<style>
+:root{
+  --bg:var(--tg-theme-bg-color,#ffffff);
+  --bg2:var(--tg-theme-secondary-bg-color,#f2f3f5);
+  --text:var(--tg-theme-text-color,#1b1f24);
+  --hint:var(--tg-theme-hint-color,#7b8794);
+  --accent:var(--tg-theme-button-color,#2f7cf6);
+  --accent-text:var(--tg-theme-button-text-color,#ffffff);
+  --pos:#1f9d55; --neg:#d64545; --warn:#d98e04;
+  --line:color-mix(in srgb,var(--hint) 25%,transparent);
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg2);color:var(--text);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 16px 0;border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0;display:flex;align-items:center;gap:8px}
+.badge{font-size:11px;font-weight:600;padding:2px 7px;border-radius:10px;background:var(--bg2);color:var(--hint)}
+.badge.live{background:color-mix(in srgb,var(--neg) 15%,transparent);color:var(--neg)}
+.sub{color:var(--hint);font-size:12px;margin-top:2px}
+nav{display:flex;gap:2px;overflow-x:auto;margin:8px -16px 0;padding:0 12px;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav button{flex:none;border:0;background:none;color:var(--hint);font:inherit;font-weight:600;padding:8px 9px 10px;border-bottom:2px solid transparent;cursor:pointer}
+nav button.on{color:var(--accent);border-color:var(--accent)}
+nav .cnt{display:inline-block;min-width:18px;padding:0 5px;margin-left:3px;border-radius:9px;background:var(--accent);color:var(--accent-text);font-size:11px;line-height:18px;text-align:center}
+main{padding:12px 16px 40px;max-width:720px;margin:0 auto}
+section{display:none}section.on{display:block}
+.card{background:var(--bg);border-radius:14px;padding:14px;margin-bottom:12px}
+.card h2{font-size:13px;margin:0 0 10px;color:var(--hint);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.kpi{background:var(--bg);border-radius:14px;padding:12px}
+.kpi b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
+.kpi span{color:var(--hint);font-size:12px}
+.row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.n{font-weight:600}.s{color:var(--hint);font-size:12px}
+.v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.neg{color:var(--neg)}.pos{color:var(--pos)}.warn{color:var(--warn)}
+.chart{position:relative;height:210px}
+.btns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.btn{flex:1;min-width:90px;border:0;border-radius:10px;padding:10px;font:inherit;font-weight:600;cursor:pointer;background:var(--accent);color:var(--accent-text)}
+.btn.sec{background:var(--bg2);color:var(--text)}
+.btn.red{background:var(--neg);color:#fff}
+.reason{font-size:13px;color:var(--text);opacity:.85;margin-top:6px}
+.timer{font-variant-numeric:tabular-nums;font-weight:600}
+.range{position:relative;height:8px;border-radius:4px;margin:14px 0 4px;background:linear-gradient(90deg,var(--neg),var(--bg2) 50%,var(--pos))}
+.range i{position:absolute;top:-4px;width:4px;height:16px;border-radius:2px;background:var(--text)}
+.range u{position:absolute;top:-4px;width:2px;height:16px;background:var(--hint);opacity:.6}
+.rl{display:flex;justify-content:space-between;font-size:11px;color:var(--hint)}
+.seg{display:flex;gap:6px;margin-bottom:10px}
+.seg button{flex:1;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:8px;padding:6px;font:inherit;font-size:13px;cursor:pointer}
+.seg button.on{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
+.empty{color:var(--hint);text-align:center;padding:18px 8px;font-size:14px}
+.tag{font-size:11px;padding:1px 6px;border-radius:6px;background:var(--bg2);color:var(--hint);margin-left:4px;font-weight:500}
+a{color:var(--accent);text-decoration:none}
+#lock{padding:48px 24px;text-align:center;color:var(--hint)}
+#actionBox:not([hidden]){position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:18px;background:rgba(0,0,0,.4)}
+#actionBox .card{width:min(360px,100%);box-sizing:border-box}
+#actionBox [hidden]{display:none}
+.note{font-size:12px;color:var(--hint);margin-top:8px}
+[hidden],nav .cnt[hidden]{display:none!important}
+header{padding:10px max(16px,calc((100vw - 688px)/2));border-bottom:1px solid var(--line)}
+.topline{display:flex;align-items:center;justify-content:space-between;gap:12px}
+nav{position:fixed;inset:auto 0 0;z-index:6;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;margin:0;
+  padding:0 max(4px,calc((100vw - 720px)/2)) env(safe-area-inset-bottom,0px);background:var(--bg);border-top:1px solid var(--line);overflow:visible}
+header{position:sticky;z-index:6}
+nav button{position:relative;min-width:0;min-height:54px;padding:12px 1px 9px;border:0;border-top:3px solid transparent;font-size:13px;font-weight:600}
+nav button.on{border-top-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--bg))}
+nav .cnt{position:absolute;top:-5px;right:5px;min-width:15px;line-height:15px;font-size:10px}
+main{padding-bottom:calc(78px + env(safe-area-inset-bottom,0px))}
+.btn,.seg button,.compact,summary{min-height:44px}
+.compact{color:var(--accent);background:var(--bg2);font:inherit;font-size:14px;font-weight:600;border:0;border-radius:10px;padding:6px 12px;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.hero{border-inline-start:4px solid var(--accent);padding-block:18px}
+.big{font-size:clamp(25px,6.6vw,36px);letter-spacing:-.03em}
+.shortcuts{display:grid;gap:6px;margin:0 0 12px}
+.jump{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.jump b{color:var(--accent)}
+.trial-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+.trial-grid strong{display:block;font-variant-numeric:tabular-nums}
+#trialChoices a{display:block;padding:7px 0;overflow-wrap:anywhere}
+summary{display:flex;align-items:center;cursor:pointer;color:var(--accent);font-weight:600}
+summary::before{content:'▸';margin-right:8px}details[open]>summary::before{content:'▾'}
+.reason,.n,#actionText{overflow-wrap:anywhere}
+#actionBox .card{max-height:85vh;overflow:auto}
+@media(max-width:370px){main{padding-inline:10px}.kpi{padding:10px}.kpi b{font-size:16px}.card{padding:12px}.trial-grid{gap:7px}.sub{font-size:11px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="topline"><div><h1>Крипто-бот <span class="badge" id="mode">…</span></h1>
+    <div class="sub" id="meta">Загружаю счёт…</div></div>
+    <button id="refresh" class="compact">Обновить</button></div>
+  <div class="sub" id="refreshStatus" role="status"></div>
+  <nav id="tabs" aria-label="Разделы панели">
+    <button data-t="home" class="on" aria-current="page">Обзор</button>
+    <button data-t="sig">Сигналы<span class="cnt" id="cntSig" hidden></span></button>
+    <button data-t="pos">Позиции<span class="cnt" id="cntPos" hidden></span></button>
+    <button data-t="stat">Итоги</button>
+    <button data-t="set">Настройки</button>
+  </nav>
+</header>
+<main>
+  <div id="lock" hidden><p>Для открытия нужна кнопка из твоего чата с ботом.</p><a class="compact" href="https://t.me/Cryptoog16_bot?start=menu">Открыть чат</a></div>
+
+  <section id="home" class="on">
+    <div class="card hero">
+      <h2>Основной учебный счёт</h2>
+      <div class="big" id="total">—</div>
+      <div id="totalCh" class="s"></div>
+    </div>
+    <div class="kpis" id="baskets"></div>
+    <div class="shortcuts" id="nextActions" hidden>
+      <button class="jump" data-go="sig" id="jumpSig" hidden>Сигналы к решению <b id="jumpSigCount"></b></button>
+      <button class="jump" data-go="pos" id="jumpPos" hidden>Позиции у цели <b id="jumpPosCount"></b></button>
+    </div>
+    <div class="card" id="trialCard" hidden><h2>ИИ и бот по правилам</h2>
+      <div id="trialTime" class="s"></div><div id="trialAccounts" class="trial-grid"></div>
+      <details><summary>Последнее решение ИИ</summary><div id="trialChoices"></div></details>
+    </div>
+    <div class="card"><h2>Баланс по времени</h2><div class="chart"><canvas id="cEq"></canvas></div><div class="note" id="eqNote"></div></div>
+    <div class="card"><h2>Рынок</h2><div id="market"></div></div>
+  </section>
+
+  <section id="sig">
+    <div class="card"><h2>Активные сигналы</h2><div id="sigActive"></div></div>
+    <div class="card"><h2>История сигналов: что стало с ценой</h2>
+      <div class="seg" id="sigSeg"><button data-f="all" class="on">Все</button><button data-f="bought">Купил</button><button data-f="skipped">Пропустил</button></div>
+      <div id="sigHist"></div></div>
+  </section>
+
+  <section id="pos">
+    <div id="posList"></div>
+    <div class="card"><h2>Закрытые сделки</h2><div id="closedList"></div></div>
+  </section>
+
+  <section id="stat">
+    <div class="kpis" id="statKpi"></div>
+    <div class="card"><h2>Результат по сделкам</h2><div class="chart"><canvas id="cTrades"></canvas></div><div class="note" id="tradesNote"></div></div>
+    <div class="card"><h2>Что работает лучше</h2><div id="statGroups"></div></div>
+    <div class="card"><h2>Сигналы: прав ли был бот (через 24 ч)</h2><div id="statSig"></div></div>
+  </section>
+
+  <section id="set">
+    <div class="card"><h2>Сигналы</h2><div id="pauseBox"></div>
+      <button class="btn sec" data-a="status">Баланс в чат</button></div>
+    <div class="card"><h2>Правила и лимиты</h2><div id="rules"></div>
+      <div class="note">Лимиты хранятся в settings.json на Mac.</div></div>
+  </section>
+</main>
+<div id="actionBox" role="dialog" aria-modal="true" aria-labelledby="actionText" hidden>
+  <div class="card"><p id="actionText" aria-live="polite"></p><div class="btns">
+    <button class="btn" id="actionOK">Подтвердить</button>
+    <a class="btn" id="actionChat" target="_blank" rel="noopener noreferrer" hidden>Продолжить в чате</a>
+    <button class="btn sec" id="actionCancel">Отмена</button>
+  </div></div>
+</div>
+
+<script>
+function readyTelegram() {
+  const tg = window.Telegram?.WebApp;
+  try { tg?.ready(); } catch {}
+  try { tg?.expand(); } catch {}
+}
+readyTelegram();
+document.getElementById('telegram-sdk').onload = readyTelegram;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeUrl = u => /^https:\/\//.test(u || '') ? esc(u) : '#';
+// Кнопка действия: команда и вопрос лежат в data-атрибутах, без кода внутри HTML
+const act = (a, id, label, kind, q) => `<button class="btn ${kind || ''}" data-a="${a}" data-id="${id || 0}" data-q="${esc(q || '')}">${label}</button>`;
+const usd = (v, d = 2) => (+v).toLocaleString('ru-RU', {minimumFractionDigits: d, maximumFractionDigits: d}) + ' $';
+const pct = v => (v > 0 ? '+' : '') + (+v).toFixed(1) + '%';
+const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+const price = v => v >= 1 ? (+v).toLocaleString('ru-RU', {maximumFractionDigits: 4}) : (+v).toPrecision(4);
+const when = ts => { const d = new Date(ts * 1000); return d.toLocaleDateString('ru-RU', {day: '2-digit', month: '2-digit'}) + ' ' + d.toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'}); };
+const place = m => m === 'bybit' ? 'Bybit' : 'Solana';
+const STATUS = {new: 'активен', bought: 'куплено', skipped: 'пропущен', expired: 'срок истёк', drift: 'цена изменилась', undelivered: 'не доставлен'};
+
+function b64(s) { return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
+let D = null, live = {}, updating = false, snapshotFetched = 0;
+const freshQuote = x => {
+  const q = live[x.key];
+  return q && Date.now() - q.seen < 60000 ? q : null;
+};
+const nowPrice = x => freshQuote(x)?.p ?? null;
+
+async function jsonResponse(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(url, {cache: 'no-store', signal: controller.signal, referrerPolicy: 'no-referrer'});
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    return await response.json();
+  } finally { clearTimeout(timer); }
+}
+
+async function livePrices() {
+  const keys = [...D.open, ...D.signals.filter(s => s.status === 'new')];
+  const by = new Set(keys.filter(x => x.market === 'bybit').map(x => x.key).concat(['BTCUSDT']));
+  const sol = [...new Set(keys.filter(x => x.market === 'solana').map(x => x.key))];
+  const next = Object.create(null);
+  const started = Date.now();
+  const requests = [jsonResponse('https://api.bybit.com/v5/market/tickers?category=spot').then(r => {
+    for (const t of r.result.list) {
+      const px = Number(t.lastPrice);
+      if (by.has(t.symbol) && Number.isFinite(px) && px > 0) {
+        next[t.symbol] = {p: px, ch: Number(t.price24hPcnt) * 100, seen: started};
+      }
+    }
+  })];
+  for (let i=0; i<sol.length; i+=30) {
+    const batch = sol.slice(i, i+30);
+    requests.push(jsonResponse('https://api.dexscreener.com/tokens/v1/solana/' + batch.join(',')).then(rows => {
+      for (const pair of rows) {
+        const a = pair.baseToken?.address, liq = Number(pair.liquidity?.usd), px = Number(pair.priceUsd);
+        if (!batch.includes(a) || !(liq > 0 && px > 0) || !Number.isFinite(liq+px)) continue;
+        if (!next[a] || liq > next[a].liq) {
+          next[a] = {p: px, ch: Number(pair.priceChange?.h24), liq, seen: started};
+        }
+      }
+    }));
+  }
+  await Promise.allSettled(requests);
+  live = next;
+}
+
+async function load(force = false) {
+  if (updating) return;
+  updating = true;
+  $('refresh').disabled = true;
+  let fetched = false;
+  try {
+    const key = await panelKey;
+    if (!key) {
+      $('lock').hidden = false;
+      $('tabs').hidden = true;
+      $('refresh').hidden = true;
+      document.querySelectorAll('section').forEach(s => s.classList.remove('on'));
+      $('meta').textContent = 'Открой новую кнопку через /panel в чате бота.';
+      return;
+    }
+    if (!D || force || Date.now() - snapshotFetched >= 60000) {
+      try {
+        const enc = await jsonResponse('data.enc?t=' + Date.now());
+        const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv:b64(enc.iv)},key,b64(enc.ct));
+        D = JSON.parse(new TextDecoder().decode(plain));
+        snapshotFetched = Date.now();
+        fetched = true;
+        render();
+      } catch {
+        if (!D) {
+          $('meta').textContent = 'Данные недоступны. Открой /panel или попробуй позже.';
+          return;
+        }
+      }
+    }
+    await livePrices();
+    render();
+  } finally {
+    updating = false;
+    $('refresh').disabled = false;
+    if (force) $('refreshStatus').textContent = fetched ? 'Получен снимок · ' + new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}) :
+      (D ? 'Не удалось обновить снимок. Показаны сохранённые данные.' : 'Обновление не удалось.');
+    else if (fetched) $('refreshStatus').textContent = '';
+  }
+}
+
+function send(cmd, ask) {
+  const box = $('actionBox'), ok = $('actionOK'), chat = $('actionChat'), cancel = $('actionCancel');
+  if (!box.hidden) return;
+  const previous = document.activeElement;
+  chat.href = 'https://t.me/Cryptoog16_bot?start=panel_' + cmd.a + '_' + (cmd.id || 0);
+  const close = () => {
+    box.hidden = true;
+    ok.onclick = null;
+    box.onkeydown = null;
+    previous?.focus();
+  };
+  cancel.onclick = close;
+  box.onkeydown = e => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    if (e.key !== 'Tab') return;
+    const buttons = [ok,chat,cancel].filter(b => !b.hidden);
+    if (e.shiftKey && document.activeElement === buttons[0]) { e.preventDefault(); cancel.focus(); }
+    else if (!e.shiftKey && document.activeElement === cancel) { e.preventDefault(); buttons[0].focus(); }
+  };
+  box.hidden = false;
+  ok.hidden = false;
+  ok.textContent = ({buy:'Купить на бумаге', sell:'Продать всё', half:'Продать половину', hold:'Включить трейлинг', pause:'Приостановить сигналы'})[cmd.a] || 'Подтвердить';
+  chat.hidden = true;
+  cancel.textContent = 'Отмена';
+  $('actionText').textContent = ask || 'Передать команду боту?';
+  const deliver = () => {
+    if (ok.hidden) return;
+    ok.hidden = true;
+    if (cmd.a === 'buy' && D) {
+      const current = D.signals.find(s => s.id === cmd.id);
+      if (!current || current.status !== 'new' || current.expires <= Date.now()/1000 || !(current.offered > 0)) {
+        $('actionText').textContent = 'Сигнал больше недоступен. Открой свежие сигналы в панели.';
+        cancel.textContent = 'Закрыть';
+        cancel.focus();
+        return;
+      }
+    }
+    chat.hidden = false;
+    cancel.textContent = 'Закрыть';
+    const tg = window.Telegram?.WebApp;
+    $('actionText').textContent = 'Продолжи в чате бота. Там появится команда для проверки.';
+    if (typeof tg?.sendData === 'function' && tg.platform && tg.platform !== 'unknown') {
+      try {
+        tg.sendData(JSON.stringify(cmd));
+        $('actionText').textContent = 'Проверь ответ бота в чате. Если ответа нет, нажми «Продолжить в чате».';
+      } catch {}
+    }
+    chat.focus();
+  };
+  ok.onclick = deliver;
+  if (ask) ok.focus(); else deliver();
+}
+
+function proceeds(p) {
+  const q = freshQuote(p);
+  if (!q) return null;
+  const gross = p.qty * q.p;
+  const impact = p.market === 'solana' ? gross / (q.liq / 2) : 0;
+  return gross / (1 + impact) * (1 - D.settings[p.market].fee_pct / 100);
+}
+
+function basketValue(m) {
+  const values = D.open.filter(p => p.market === m).map(proceeds);
+  return values.some(v => v === null) ? null : values.reduce((a,b) => a+b, D.cash[m]);
+}
+
+function renderTrial() {
+  const trial = D.trial;
+  $('trialCard').hidden = !trial;
+  if (!trial) return;
+  $('trialTime').textContent = `Отдельный учебный эксперимент · раунд ${trial.rounds} · ${when(trial.updated)}. Ниже результат закрытых сделок.`;
+  $('trialAccounts').innerHTML = [['AI','ИИ'],['BOT','Бот по правилам']].map(([arm,label]) => {
+    const a = trial.accounts[arm];
+    const net = a.pnl.toLocaleString('ru-RU',{minimumFractionDigits:3, maximumFractionDigits:3, signDisplay:'exceptZero'});
+    return `<div><span class="s">${label}</span><strong class="${cls(a.pnl)}">${net} USDT</strong><span class="s">Закрыто ${a.closed} · открыто ${a.open}</span></div>`;
+  }).join('');
+  $('trialChoices').innerHTML = ['bybit','solana'].filter(m => trial.choices[m]).map(m => {
+    const d = trial.choices[m];
+    const sources = (d.sources || []).map(n => `<a href="${safeUrl(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.source)} · ${esc(n.headline)}</a>`).join('');
+    return `<p><b>${place(m)} · ${esc(d.title)}</b><br>${esc(d.why)}${sources}</p>`;
+  }).join('');
+}
+
+function updateShortcuts() {
+  if (!D) return;
+  const count = D.signals.filter(s => s.status === 'new' && s.expires > Date.now()/1000).length;
+  const pending = D.open.filter(p => p.tp_asked && !p.trail && !p.exit_pending).length;
+  $('cntSig').hidden = !count;
+  $('cntSig').textContent = count;
+  $('jumpSig').hidden = !count;
+  $('jumpSigCount').textContent = count + ' ›';
+  $('jumpPos').hidden = !pending;
+  $('jumpPosCount').textContent = pending + ' ›';
+  $('nextActions').hidden = !count && !pending;
+}
+
+function navigate(tab) {
+  if (!$('lock').hidden) return;
+  document.querySelectorAll('#tabs button').forEach(button => {
+    const on = button.dataset.t === tab;
+    button.classList.toggle('on',on);
+    if (on) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('main section').forEach(section => section.classList.toggle('on',section.id===tab));
+  window.scrollTo(0,0);
+  Object.values(charts).forEach(c => c.resize());
+}
+
+function render() {
+  if (!D) return;
+  const age = (Date.now() / 1000 - D.meta.updated) / 60;
+  $('mode').textContent = D.meta.paper ? 'бумажный режим' : 'РЕАЛЬНЫЕ ДЕНЬГИ';
+  $('mode').classList.toggle('live', !D.meta.paper);
+  $('meta').innerHTML = 'данные бота: ' + when(D.meta.updated) + (age > 30 ? ' <span class="warn">(давно — бот или Mac выключен?)</span>' : '') + (D.meta.paused ? ' · <span class="warn">⏸ пауза</span>' : '');
+  const active = D.signals.filter(s => s.status === 'new' && s.expires > Date.now() / 1000);
+  $('cntPos').hidden = !D.open.length; $('cntPos').textContent = D.open.length;
+  renderHome(); renderTrial(); renderSignals(active); renderPositions(); renderStats(); renderSettings();
+}
+
+let charts = {};
+function chart(id, cfg, note, emptyMessage) {
+  if (charts[id]) charts[id].destroy();
+  delete charts[id];
+  const unavailable = typeof Chart === 'undefined';
+  $(id).parentElement.hidden = Boolean(emptyMessage) || unavailable;
+  $(note).textContent = emptyMessage || (unavailable ? 'График недоступен. Числа можно посмотреть в сводке.' : '');
+  if ($(id).parentElement.hidden) return;
+  Chart.defaults.color = css('--hint') || '#7b8794';
+  Chart.defaults.animation = false;  // панель перерисовывается каждые 30 с — без мигания
+  Chart.defaults.font.family = '-apple-system,BlinkMacSystemFont,Roboto,sans-serif';
+  charts[id] = new Chart($(id), cfg);
+}
+
+function renderHome() {
+  const start = D.settings.bybit.start_balance + D.settings.solana.start_balance;
+  const values = ['bybit','solana'].map(basketValue);
+  const total = values.includes(null) ? null : values[0] + values[1];
+  $('total').textContent = total === null ? '—' : total.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' USDT';
+  $('totalCh').innerHTML = total === null ? 'Ожидаю свежую котировку для оценки позиций.' : `было ${usd(start, 0)} · <b class="${cls(total - start)}">${(total - start >= 0 ? '+' : '') + usd(total - start)} (${pct((total / start - 1) * 100)})</b>`;
+  $('baskets').innerHTML = ['bybit', 'solana'].map(m => {
+    const v = basketValue(m), st = D.settings[m].start_balance, n = D.open.filter(p => p.market === m).length;
+    return `<div class="kpi"><span>${place(m)}</span><b>${v === null ? "—" : usd(v)}</b><span class="${v === null ? "" : cls(v - st)}">${v === null ? "ждём цену" : pct((v / st - 1) * 100)}</span><span> · свободно ${usd(D.cash[m])} · позиций ${n}</span></div>`;
+  }).join('');
+  const eq = D.equity;
+  chart('cEq', {type: 'line', data: {labels: eq.map(e => when(e.ts)), datasets: [
+    {label: 'Всего', data: eq.map(e => +(e.bybit + e.solana).toFixed(2)), borderColor: css('--accent'), backgroundColor: 'transparent', tension: .25, pointRadius: 0, borderWidth: 2},
+    {label: 'Bybit', data: eq.map(e => +e.bybit.toFixed(2)), borderColor: '#8a63d2', borderWidth: 1, pointRadius: 0, tension: .25},
+    {label: 'Solana', data: eq.map(e => +e.solana.toFixed(2)), borderColor: '#14b8a6', borderWidth: 1, pointRadius: 0, tension: .25}]},
+    options: {maintainAspectRatio: false, interaction: {mode: 'index', intersect: false}, plugins: {legend: {labels: {boxWidth: 10}}}, scales: {x: {ticks: {maxTicksLimit: 4, maxRotation: 0, callback: function(v) { return this.getLabelForValue(v).slice(0, 5); }}, grid: {display: false}}, y: {grid: {color: css('--line')}}}}}, 'eqNote', eq.length < 2 ? 'Здесь появится график после двух замеров баланса.' : '');
+  const btc = freshQuote({key:'BTCUSDT'});
+  $('market').innerHTML = btc ? `<div class="row"><div><div class="n">Биткоин (BTC)</div><div class="s">изменение за последние сутки</div></div><div class="v">${usd(btc.p, 0)}<div class="s ${cls(btc.ch)}">${pct(btc.ch)} за сутки</div></div></div>` : '<div class="empty">нет связи с Bybit</div>';
+}
+
+function renderSignals(active) {
+  const now = Date.now() / 1000;
+  $('sigActive').innerHTML = active.length ? active.map(s => {
+    const p = nowPrice(s), d = p === null ? null : (p / s.price - 1) * 100;
+    return `<div class="row" style="display:block">
+      <div style="display:flex;justify-content:space-between"><div class="n">${s.risk} ${esc(s.symbol)}<span class="tag">${place(s.market)}</span></div>
+      <div class="timer" data-exp="${s.expires}"></div></div>
+      <div class="s">цена в сигнале ${price(s.price)} $ · сейчас ${p === null ? "ожидаю котировку" : price(p) + " $"} <span class="${cls(d)}">${d === null ? "" : pct(d)}</span></div>
+      <div class="s">Стоп −${D.settings[s.market].stop_loss_pct}% · вопрос о продаже при +${D.settings[s.market].take_profit_pct}%</div>
+      <div class="reason">${esc(s.reason)}</div>
+      <div class="s"><a href="${safeUrl(s.url)}" target="_blank" rel="noopener">график</a></div>
+      <div class="btns">${s.offered > 0 ? act('buy', s.id, 'Купить до ' + Number(s.offered).toLocaleString('ru-RU',{maximumFractionDigits:2}) + ' USDT', '', 'Купить ' + s.symbol + ' на сумму до ' + Number(s.offered).toLocaleString('ru-RU') + ' USDT на бумаге?') : '<button class="btn" disabled>Сумма недоступна</button>'}
+      ${act('skip', s.id, '❌ Пропустить', 'sec')}</div></div>`;
+  }).join('') : '<div class="empty">Сейчас активных сигналов нет. Новые приходят в чат сразу.</div>';
+  tick();
+  const f = document.querySelector('#sigSeg .on').dataset.f;
+  const hist = D.signals.filter(s => s.status !== 'new' && (f === 'all' || s.status === f)).slice(0, 60);
+  $('sigHist').innerHTML = hist.length ? hist.map(s => {
+    const c1 = s.p1h > 0 ? (s.p1h / s.price - 1) * 100 : null, c24 = s.p24h > 0 ? (s.p24h / s.price - 1) * 100 : null;
+    const fmt = (c, lbl) => c === null ? `<span class="s">${lbl}: —</span>` : `<span class="${cls(c)}">${lbl}: ${pct(c)}</span>`;
+    return `<div class="row"><div><div class="n">${s.risk} ${esc(s.symbol)}<span class="tag">${place(s.market)}</span><span class="tag">${STATUS[s.status] || s.status}</span></div><div class="s">${when(s.created)} · ${price(s.price)} $</div></div>
+      <div class="v" style="font-size:13px">${fmt(c1, '1 ч')}<br>${fmt(c24, '24 ч')}</div></div>`;
+  }).join('') : '<div class="empty">Пока пусто.</div>';
+}
+
+function tick() {
+  updateShortcuts();
+  document.querySelectorAll('[data-exp]').forEach(el => {
+    const left = el.dataset.exp - Date.now() / 1000;
+    el.textContent = left > 0 ? 'Ещё ' + Math.floor(left / 60) + ':' + String(Math.floor(left % 60)).padStart(2, '0') : 'Срок истёк';
+    el.className = 'timer ' + (left < 60 ? 'neg' : '');
+    const buy = el.closest('.row')?.querySelector('[data-a="buy"]');
+    if (buy) buy.disabled = left <= 0;
+  });
+}
+setInterval(tick, 1000);
+
+function renderPositions() {
+  const pending = p => Boolean(p.tp_asked && !p.trail && !p.exit_pending);
+  const positions = [...D.open].sort((a,b) => Number(pending(b))-Number(pending(a)));
+  $('posList').innerHTML = positions.length ? positions.map(p => {
+    const st = D.settings[p.market], now = nowPrice(p), ch = now === null ? null : (now / p.entry - 1) * 100;
+    const value = proceeds(p), pnl = value === null ? null : value - p.cost;
+    const peak = Math.max(p.peak || p.entry, now || p.entry);
+    let lo, hi, loL, hiL, state;
+    if (p.trail) {
+      const stop = peak * (1 - st.trail_pct / 100);
+      lo = (stop / p.entry - 1) * 100; hi = (peak / p.entry - 1) * 100;
+      loL = `стоп ${pct(lo)}`; hiL = `максимум ${pct(hi)}`;
+      state = `📈 подтягиваемый стоп −${st.trail_pct}% от максимума` + (p.half_sold ? ' · половина продана' : '');
+    } else {
+      lo = -st.stop_loss_pct; hi = st.take_profit_pct; loL = `стоп −${st.stop_loss_pct}%`; hiL = `цель +${st.take_profit_pct}%`;
+      state = p.tp_asked ? '🎯 цель достигнута — ждёт твоего решения' : 'ждём цель или стоп';
+    }
+    if (p.exit_pending) state = 'Стоп сработал. Ожидается исполнение по доступной цене и глубине.';
+    const x = Math.max(0, Math.min(100, (ch - lo) / (hi - lo) * 100)), z = Math.max(0, Math.min(100, (0 - lo) / (hi - lo) * 100));
+    return `<div class="card"><div style="display:flex;justify-content:space-between"><div><div class="n">${esc(p.symbol)}<span class="tag">${place(p.market)}</span></div>
+      <div class="s">куплено ${when(p.opened)} по ${price(p.entry)} $ на ${usd(p.cost)}</div></div>
+      <div class="v"><b class="${cls(ch)}">${ch === null ? "—" : pct(ch)}</b><div class="s ${cls(pnl)}">${pnl === null ? "ждём котировку" : (pnl >= 0 ? '+' : '') + usd(pnl)}</div></div></div>
+      <div class="range"><u style="left:${z}%"></u><i style="${ch === null ? 'display:none' : 'left:calc(' + x + '% - 2px)'}"></i></div>
+      <div class="rl"><span>${loL}</span><span>${now === null ? "нет свежей цены" : "сейчас " + price(now) + " $"}</span><span>${hiL}</span></div>
+      <div class="s" style="margin-top:6px">${state}</div>
+      <div class="btns">${act('sell', p.id, '💸 Продать всё', 'red', 'Продать ' + p.symbol + ' целиком?')}
+      ${p.half_sold ? '' : act('half', p.id, '✂️ Половину', 'sec', 'Продать половину ' + p.symbol + '?')}
+      ${p.trail ? '' : act('hold', p.id, '📈 Держать', 'sec', 'Включить подтягиваемый стоп для ' + p.symbol + '?')}</div></div>`;
+  }).join('') : '<div class="card"><div class="empty">Открытых позиций нет.</div></div>';
+  $('closedList').innerHTML = D.closed.length ? D.closed.slice(0, 50).map(c => {
+    const pnl = c.proceeds - c.cost;
+    return `<div class="row"><div><div class="n">${esc(c.symbol)}<span class="tag">${place(c.market)}</span></div><div class="s">${when(c.closed)} · ${esc(c.close_reason)}</div></div>
+      <div class="v"><span class="${cls(pnl)}">${(pnl >= 0 ? '+' : '') + usd(pnl)}</span><div class="s">${pct(pnl / c.cost * 100)}</div></div></div>`;
+  }).join('') : '<div class="empty">Ещё ни одной закрытой сделки.</div>';
+}
+
+function renderStats() {
+  const C = D.closed, wins = C.filter(c => c.proceeds > c.cost), loss = C.filter(c => c.proceeds <= c.cost);
+  const sum = a => a.reduce((s, c) => s + c.proceeds - c.cost, 0);
+  // просадка по графику баланса
+  let peak = 0, dd = 0;
+  for (const e of D.equity) { const v = e.bybit + e.solana; peak = Math.max(peak, v); if (peak) dd = Math.max(dd, (1 - v / peak) * 100); }
+  $('statKpi').innerHTML = [
+    ['Продаж в истории панели', C.length],
+    ['Прибыльных продаж', C.length ? Math.round(wins.length / C.length * 100) + '%' : '—'],
+    ['Средняя прибыль', wins.length ? '<span class="pos">+' + usd(sum(wins) / wins.length) + '</span>' : '—'],
+    ['Средний убыток', loss.length ? '<span class="neg">' + usd(sum(loss) / loss.length) + '</span>' : '—'],
+    ['Итог сделок', `<span class="${cls(sum(C))}">${(sum(C) >= 0 ? '+' : '') + usd(sum(C))}</span>`],
+    ['Макс. просадка', D.equity.length > 1 ? '<span class="neg">−' + dd.toFixed(1) + '%</span>' : '—'],
+  ].map(([l, v]) => `<div class="kpi"><span>${l}</span><b>${v}</b></div>`).join('');
+  const last = C.slice(0, 40).reverse();
+  chart('cTrades', {type: 'bar', data: {labels: last.map(c => c.symbol), datasets: [{data: last.map(c => +(c.proceeds - c.cost).toFixed(2)),
+    backgroundColor: last.map(c => c.proceeds > c.cost ? css('--pos') : css('--neg')), borderRadius: 3}]},
+    options: {maintainAspectRatio: false, plugins: {legend: {display: false}}, scales: {x: {ticks: {display: last.length < 15}, grid: {display: false}}, y: {grid: {color: css('--line')}}}}}, 'tradesNote', last.length ? '' : 'Здесь появятся результаты закрытых сделок.');
+  const sig = Object.fromEntries(D.signals.map(s => [s.id, s]));
+  const groups = {};
+  const add = (g, c) => { (groups[g] = groups[g] || []).push(c); };
+  for (const c of C) { add(place(c.market), c); const s = sig[c.signal_id]; if (s) add('Риск ' + s.risk, c); }
+  $('statGroups').innerHTML = Object.keys(groups).length ? Object.entries(groups).map(([g, a]) => {
+    const w = a.filter(c => c.proceeds > c.cost).length;
+    return `<div class="row"><div><div class="n">${g}</div><div class="s">сделок ${a.length}, удачных ${Math.round(w / a.length * 100)}%</div></div><div class="v ${cls(sum(a))}">${(sum(a) >= 0 ? '+' : '') + usd(sum(a))}</div></div>`;
+  }).join('') : '<div class="empty">Появится после первых закрытых сделок.</div>';
+  const done = D.signals.filter(s => s.p24h > 0);
+  const right = done.filter(s => s.p24h > s.price);
+  const by = st => { const a = done.filter(s => s.status === st); return a.length ? `${a.filter(s => s.p24h > s.price).length} из ${a.length}` : '—'; };
+  $('statSig').innerHTML = done.length ? `
+    <div class="row"><div class="n">Цена выросла после сигнала</div><div class="v">${right.length} из ${done.length} (${Math.round(right.length / done.length * 100)}%)</div></div>
+    <div class="row"><div class="n">…из тех, что ты купил</div><div class="v">${by('bought')}</div></div>
+    <div class="row"><div class="n">…из тех, что пропустил</div><div class="v">${by('skipped')}</div></div>
+    <div class="note">Рост цены через сутки посчитан по доступным наблюдениям. Прибыль сделки зависит также от цены выхода и издержек.</div>`
+    : '<div class="empty">Появится через сутки после первых сигналов.</div>';
+}
+
+function renderSettings() {
+  $('pauseBox').innerHTML = D.meta.paused
+    ? `<div class="s">Сейчас пауза: новые сигналы не приходят, позиции бот продолжает отслеживать.</div><div class="btns">${act('resume', 0, '▶️ Включить сигналы')}</div>`
+    : `<div class="s">Сигналы приходят. Пауза — не присылать новые (позиции бот продолжает отслеживать).</div><div class="btns">${act('pause', 0, '⏸ Пауза', 'sec', 'Поставить сигналы на паузу?')}</div>`;
+  $('rules').innerHTML = ['bybit', 'solana'].map(m => {
+    const s = D.settings[m];
+    return `<div class="row" style="display:block"><div class="n">${place(m)}</div><div class="s" style="line-height:1.7">
+      Корзина ${s.start_balance} USDT · на сделку ${s.per_trade} · в день ${s.per_day} (сегодня потрачено ${D.spent_today[m].toFixed(2)})<br>
+      Одновременно до ${s.max_open} позиций · комиссия ${s.fee_pct}%<br>
+      Стоп-лосс −${s.stop_loss_pct}% — продаю сам<br>
+      Цель +${s.take_profit_pct}% — спрашиваю тебя (ждать ${D.meta.tp_answer_min} мин)<br>
+      Подтягиваемый стоп −${s.trail_pct}% от максимума · сигнал живёт ${s.signal_ttl_min} мин</div></div>`;
+  }).join('');
+}
+
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => navigate(b.dataset.t));
+document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => navigate(b.dataset.go));
+$('refresh').onclick = () => { if (!updating) { $('refreshStatus').textContent = 'Обновляю данные…'; load(true); } };
+document.querySelectorAll('#sigSeg button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#sigSeg button').forEach(x => x.classList.toggle('on', x === b));
+  render();
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest('button[data-a]');
+  if (!b) return;
+  const cmd = {a: b.dataset.a};
+  if (+b.dataset.id) cmd.id = +b.dataset.id;
+  send(cmd, b.dataset.q);
+});
+setInterval(() => { if (!document.hidden) load(); }, 30000);
+document.getElementById('chart-sdk').onload = () => { if (D) render(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(true); });
+load();
+</script>
+</body>
+</html>
